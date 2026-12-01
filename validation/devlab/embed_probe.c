@@ -1,5 +1,5 @@
 // On-GPU check of the logits readback through libloom_text_embed alone (no Gufo):
-//   embed_probe PACKAGE_DIR [STEPS=24] [ROWS=3] > result.json
+//   embed_probe PACKAGE_DIR [STEPS=24] [ROWS=3] [PRESET] [MEMORY_BYTES] > result.json
 // Opens the package with logits on and ROWS resident rows, prefills a different prompt on each, then for STEPS
 // steps checks, for every row, that the exported logit row's argmax is the token the device selected (the request
 // is greedy: "temperature": 0), padding is not selected, and that feeding the host's token
@@ -7,6 +7,7 @@
 // in one epoch, so the export slot of each span is exercised. A request without "logits": true must leave no row.
 // Exit status 0 only when every check held.
 #include <math.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,7 +51,7 @@ static loom_text_embed_request_t* prepare(loom_text_embed_t* e, const char* mode
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    fprintf(stderr, "usage: embed_probe PACKAGE_DIR [STEPS] [ROWS] [PRESET]\n");
+    fprintf(stderr, "usage: embed_probe PACKAGE_DIR [STEPS] [ROWS] [PRESET] [MEMORY_BYTES]\n");
     return 2;
   }
   const int steps = argc > 2 ? atoi(argv[2]) : 24;
@@ -68,6 +69,16 @@ int main(int argc, char** argv) {
   options.base.model_path = argv[1];
   options.base.rows = (uint32_t)rows;
   if (argc > 4 && argv[4][0]) options.base.preset = argv[4];   // a card with several presets needs one named (loom: "select a preset explicitly")
+  if (argc > 5) {
+    char* end;
+    errno = 0;
+    unsigned long long bytes = strtoull(argv[5], &end, 10);
+    if (argv[5][0] < '0' || argv[5][0] > '9' || *end || !bytes || errno == ERANGE) {
+      fprintf(stderr, "invalid memory budget: %s\n", argv[5]);
+      return 2;
+    }
+    options.base.memory_bytes = bytes;
+  }
   options.logits = 1;
   loom_text_embed_t* e = NULL;
   if (loom_text_embed_open_ex(&options, &e, error, sizeof(error))) {
